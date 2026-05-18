@@ -20,6 +20,34 @@ cd DeepLearningFlappyBird
 python deep_q_network.py
 ```
 
+## Lightweight Q-learning Agent
+
+The original `deep_q_network.py` is kept for reference, but it depends on an
+obsolete TensorFlow 0.x stack. This fork also includes a dependency-light
+reinforcement-learning agent that learns from compact game features:
+
+```bash
+pip install -r requirements.txt
+python q_learning_agent.py --mode train --episodes 3000
+python q_learning_agent.py --mode play --episodes 5
+##边运行边看的代码：python q_learning_agent.py --mode train --episodes 3000 --render
+```
+
+Training is headless by default and saves the learned Q-table to
+`saved_networks/q_learning_bird.pkl`. Add `--render` while training if you want
+to watch the bird learn, or use `--mode play` to watch the greedy policy in a
+Pygame window after training. Playback does not create a video file; it opens a
+live game window. If the model has only trained for a few episodes, the bird may
+crash quickly, so train for more episodes before judging the result.
+
+The RL environment interface lives in `game/wrapped_flappy_bird.py`:
+
+```python
+env = GameState(render=False)
+state = env.reset()
+next_state, reward, done, info = env.step(action)  # action: 0=do nothing, 1=flap
+```
+
 ## What is Deep Q-Network?
 It is a convolutional neural network, trained with a variant of Q-learning, whose input is raw pixels and whose output is a value function estimating future rewards.
 
@@ -112,4 +140,3 @@ This work is highly based on the following repos:
 
 1. [sourabhv/FlapPyBird] (https://github.com/sourabhv/FlapPyBird)
 2. [asrivat1/DeepLearningVideoGames](https://github.com/asrivat1/DeepLearningVideoGames)
-

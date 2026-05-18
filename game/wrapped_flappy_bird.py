@@ -1,11 +1,16 @@
 import numpy as np
 import sys
 import random
+import os
 import pygame
 import flappy_bird_utils
 import pygame.surfarray as surfarray
 from pygame.locals import *
 from itertools import cycle
+
+if os.environ.get('FLAPPY_RENDER', '1') == '0':
+    os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+    os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 
 FPS = 30
 SCREENWIDTH  = 288
@@ -30,7 +35,13 @@ PLAYER_INDEX_GEN = cycle([0, 1, 2, 1])
 
 
 class GameState:
-    def __init__(self):
+    def __init__(self, render=None, fps=FPS):
+        self.render = os.environ.get('FLAPPY_RENDER', '1') != '0' if render is None else render
+        self.fps = fps
+        self.last_score = 0
+        self.reset()
+
+    def reset(self):
         self.score = self.playerIndex = self.loopIter = 0
         self.playerx = int(SCREENWIDTH * 0.2)
         self.playery = int((SCREENHEIGHT - PLAYER_HEIGHT) / 2)
@@ -56,6 +67,40 @@ class GameState:
         self.playerAccY    =   1   # players downward accleration
         self.playerFlapAcc =  -9   # players speed on flapping
         self.playerFlapped = False # True when player flaps
+        return self.get_state()
+
+    def get_state(self):
+        """Returns compact numerical features for reinforcement learning."""
+        next_upper, next_lower = self._next_pipe_pair()
+        gap_top = next_upper['y'] + PIPE_HEIGHT
+        gap_bottom = next_lower['y']
+        gap_center = (gap_top + gap_bottom) / 2.0
+        player_center = self.playery + PLAYER_HEIGHT / 2.0
+        pipe_front = next_upper['x'] + PIPE_WIDTH
+
+        return np.array([
+            (pipe_front - self.playerx) / float(SCREENWIDTH),
+            (gap_center - player_center) / float(SCREENHEIGHT),
+            self.playerVelY / float(self.playerMaxVelY),
+            player_center / float(SCREENHEIGHT),
+        ], dtype=np.float32)
+
+    def get_discrete_state(self):
+        """Returns a small discrete state used by the tabular Q-learning agent."""
+        state = self.get_state()
+        dx = int(np.clip(np.floor(state[0] * 10), -2, 10))
+        dy = int(np.clip(np.floor(state[1] * 20), -10, 10))
+        vel = int(np.clip(np.floor(state[2] * 2), -2, 2))
+        y = int(np.clip(np.floor(state[3] * 10), 0, 10))
+        return (dx, dy, vel, y)
+
+    def step(self, action):
+        """Gym-like step API: action 0 does nothing, action 1 flaps."""
+        input_actions = np.zeros(2)
+        input_actions[int(action)] = 1
+        _image, reward, terminal = self.frame_step(input_actions)
+        info = {'score': self.last_score if terminal else self.score}
+        return self.get_state(), reward, terminal, info
 
     def frame_step(self, input_actions):
         pygame.event.pump()
@@ -122,9 +167,16 @@ class GameState:
             #SOUNDS['hit'].play()
             #SOUNDS['die'].play()
             terminal = True
-            self.__init__()
+            self.last_score = self.score
+            image_data = self._draw()
+            self.reset()
             reward = -1
+            return image_data, reward, terminal
 
+        image_data = self._draw()
+        return image_data, reward, terminal
+
+    def _draw(self):
         # draw sprites
         SCREEN.blit(IMAGES['background'], (0,0))
 
@@ -139,10 +191,17 @@ class GameState:
                     (self.playerx, self.playery))
 
         image_data = pygame.surfarray.array3d(pygame.display.get_surface())
-        pygame.display.update()
-        FPSCLOCK.tick(FPS)
+        if self.render:
+            pygame.display.update()
+            FPSCLOCK.tick(self.fps)
         #print self.upperPipes[0]['y'] + PIPE_HEIGHT - int(BASEY * 0.2)
-        return image_data, reward, terminal
+        return image_data
+
+    def _next_pipe_pair(self):
+        for upper, lower in zip(self.upperPipes, self.lowerPipes):
+            if upper['x'] + PIPE_WIDTH >= self.playerx:
+                return upper, lower
+        return self.upperPipes[0], self.lowerPipes[0]
 
 def getRandomPipe():
     """returns a randomly generated pipe"""
